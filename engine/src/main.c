@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <unistd.h>
 #include <stdlib.h>
+#include <string.h>
 
 typedef struct {
     int    time_s;          /* simulator tick number */
@@ -219,18 +220,46 @@ VehicleReading simulate_multi_fault(int t)
     return r;
 }
 
+/* One line of structured data per tick, for the dashboard to read. */
+void print_json(int scenario, const VehicleReading *r,
+                double eta, double cons, double range)
+{
+    int cooling = (r->sensors_ok && !r->fan_on && r->engine_temp_c >= TEMP_WARN_C);
+    printf("{\"simulated\":true,\"scenario\":%d,\"t\":%d,"
+           "\"temp\":%.1f,\"coolant\":%.1f,\"rpm\":%d,\"speed\":%.0f,"
+           "\"batt\":%.2f,\"fuel_l\":%.2f,\"fuel_pct\":%.1f,"
+           "\"fan\":%d,\"sensors\":%d,"
+           "\"temp_status\":\"%s\",\"batt_status\":\"%s\",\"fuel_status\":\"%s\","
+           "\"cooling_fault\":%d,\"sensor_fault\":%d,"
+           "\"eta_s\":%.1f,\"consumption\":%.1f,\"range_km\":%.1f}\n",
+           scenario, r->time_s,
+           r->engine_temp_c, r->coolant_temp_c, r->rpm, r->speed_kmh,
+           r->battery_v, r->fuel_l, fuel_percent(r),
+           r->fan_on, r->sensors_ok,
+           status_name(check_engine_temp(r)),
+           status_name(check_battery(r)),
+           status_name(check_fuel(r)),
+           cooling, !r->sensors_ok,
+           eta, cons, range);
+    fflush(stdout);
+}
+
 int main(int argc, char *argv[])
 {
     int scenario = 1;
+    int json = 0;
     int t;
     double temp_history[30];   /* engine temp for each tick so far */
     double fuel_history[30];   /* fuel litres for each tick so far */
 
     if (argc > 1) scenario = atoi(argv[1]);
-    printf("[SIMULATED] Running scenario %d\n", scenario);
+    if (argc > 2 && strcmp(argv[2], "json") == 0) json = 1;
+    if (!json) printf("[SIMULATED] Running scenario %d\n", scenario);
 
     for (t = 0; t < 30; t++) {
         VehicleReading r;
+        double eta = -1.0, cons = -1.0, range = -1.0;
+
         if (scenario == 2)      r = simulate_overheat(t);
         else if (scenario == 3) r = simulate_fan_failure(t);
         else if (scenario == 4) r = simulate_low_fuel(t);
@@ -243,40 +272,42 @@ int main(int argc, char *argv[])
         temp_history[t] = r.engine_temp_c;
         fuel_history[t] = r.fuel_l;
 
-        print_reading(&r);
-        printf("  engine temp status: %s\n", status_name(check_engine_temp(&r)));
-        check_cooling_fault(&r);
-        printf("  battery status: %s\n", status_name(check_battery(&r)));
-        check_sensor_link(&r);
-
+        /* overheating prediction */
         if (t >= PREDICT_WINDOW_S && r.sensors_ok && r.engine_temp_c < TEMP_WARN_C) {
-            double eta = estimate_seconds_to_limit(temp_history[t - PREDICT_WINDOW_S],
-                                                   r.engine_temp_c, PREDICT_WINDOW_S,
-                                                   TEMP_WARN_C);
-            if (eta >= 0.0 && eta <= PREDICT_HORIZON_S)
-                printf("  >> EARLY WARNING: temp is rising, may reach %.0fC in about %.0f s (linear estimate)\n",
-                       TEMP_WARN_C, eta);
+            eta = estimate_seconds_to_limit(temp_history[t - PREDICT_WINDOW_S],
+                                            r.engine_temp_c, PREDICT_WINDOW_S,
+                                            TEMP_WARN_C);
+            if (eta > PREDICT_HORIZON_S) eta = -1.0;
+        }
+        /* fuel consumption and range */
+        if (t >= FUEL_WINDOW_TICKS) {
+            cons  = estimate_consumption_l_per_100km(fuel_history[t - FUEL_WINDOW_TICKS],
+                                                     r.fuel_l, FUEL_WINDOW_TICKS,
+                                                     r.speed_kmh);
+            range = estimate_range_km(r.fuel_l, cons);
         }
 
-        /* Smart Fuel Guardian */
-        {
+        if (json) {
+            print_json(scenario, &r, eta, cons, range);
+        } else {
             Status fs = check_fuel(&r);
+            print_reading(&r);
+            printf("  engine temp status: %s\n", status_name(check_engine_temp(&r)));
+            check_cooling_fault(&r);
+            printf("  battery status: %s\n", status_name(check_battery(&r)));
+            check_sensor_link(&r);
+            if (eta >= 0.0)
+                printf("  >> EARLY WARNING: temp is rising, may reach %.0fC in about %.0f s (linear estimate)\n",
+                       TEMP_WARN_C, eta);
             printf("  fuel: %.1f L (%.0f%%) status: %s\n",
                    r.fuel_l, fuel_percent(&r), status_name(fs));
-            if (t >= FUEL_WINDOW_TICKS) {
-                double cons = estimate_consumption_l_per_100km(
-                                  fuel_history[t - FUEL_WINDOW_TICKS], r.fuel_l,
-                                  FUEL_WINDOW_TICKS, r.speed_kmh);
-                double range = estimate_range_km(r.fuel_l, cons);
-                if (range >= 0.0)
-                    printf("  fuel estimate: %.1f L/100km, range about %.0f km (rough estimate)\n",
-                           cons, range);
-            }
+            if (range >= 0.0)
+                printf("  fuel estimate: %.1f L/100km, range about %.0f km (rough estimate)\n",
+                       cons, range);
             if (fs == STATUS_WARNING || fs == STATUS_CRITICAL)
                 printf("  >> FUEL WARNING: fuel is low, plan a refuel stop soon\n");
         }
-
         sleep(1);
     }
     return 0;
-}
+} 
