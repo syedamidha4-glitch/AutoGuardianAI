@@ -1,1 +1,4 @@
 engine/src/monitor
+dashboard/settings.json
+dashboard/test_connect.py
+dashboard/history.db
