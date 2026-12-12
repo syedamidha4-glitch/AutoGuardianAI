@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>AutoGuardian AI</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --bg:#0f1720; --card:#1a2533; --text:#e8eef5; --muted:#8fa3b8;
+          --ok:#2ecc71; --warn:#f5a623; --crit:#e74c3c; --na:#7f8c8d; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:Segoe UI, Arial, sans-serif; background:var(--bg); color:var(--text); }
+  header { padding:14px 22px; background:#0b121a; display:flex; justify-content:space-between; align-items:center; }
+  header h1 { margin:0; font-size:20px; }
+  header small { color:var(--muted); }
+  .banner { background:#5b3b00; color:#ffd48a; text-align:center; padding:8px; font-weight:600; letter-spacing:.5px; }
+  .controls { padding:14px 22px; display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+  .controls button { background:#24344a; color:var(--text); border:1px solid #33496a; padding:8px 12px;
+                     border-radius:6px; cursor:pointer; font-size:13px; }
+  .controls button:hover { background:#2f4766; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:14px; padding:0 22px 14px; }
+  .card { background:var(--card); border-radius:10px; padding:14px; border-top:4px solid var(--na); }
+  .card h3 { margin:0 0 6px; font-size:13px; color:var(--muted); font-weight:600; text-transform:uppercase; }
+  .big { font-size:30px; font-weight:700; }
+  .unit { font-size:14px; color:var(--muted); margin-left:4px; }
+  .pill { display:inline-block; margin-top:6px; padding:2px 10px; border-radius:12px; font-size:12px; font-weight:700; color:#06121c; background:var(--na); }
+  .NORMAL { background:var(--ok); } .WARNING { background:var(--warn); }
+  .CRITICAL { background:var(--crit); color:#fff; }
+    .card.NORMAL { border-top-color:var(--ok); }
+  .card.WARNING { border-top-color:var(--warn); }
+  .card.CRITICAL { border-top-color:var(--crit); }
+  .row { display:grid; grid-template-columns:1fr 1fr; gap:14px; padding:0 22px 22px; }
+  @media (max-width:900px){ .row{grid-template-columns:1fr;} }
+  .panel { background:var(--card); border-radius:10px; padding:14px; }
+  .panel h2 { margin:0 0 10px; font-size:15px; }
+  .alert { border-left:4px solid var(--warn); background:#223044; padding:10px; margin-bottom:8px; border-radius:4px; font-size:13px; line-height:1.45; }
+  .alert.crit { border-left-color:var(--crit); }
+  .alert b { display:block; margin-bottom:3px; }
+  .muted { color:var(--muted); font-size:12px; }
+  table { width:100%; border-collapse:collapse; font-size:12px; }
+  th, td { text-align:left; padding:5px 6px; border-bottom:1px solid #2a3a50; }
+  th { color:var(--muted); font-weight:600; }
+</style>
+</head>
+<body>
+<header>
+  <div><h1>AutoGuardian AI</h1><small>Real-time vehicle health on QNX 8.0</small></div>
+  <div id="conn" class="muted">Waiting for data...</div>
+</header>
+<div class="banner">SIMULATED DATA - not from a real vehicle</div>
+
+<div class="controls">
+  <span class="muted">Choose a scenario:</span>
+  <button onclick="start(1)">1 Normal</button>
+  <button onclick="start(2)">2 Rising temperature</button>
+  <button onclick="start(3)">3 Fan failure</button>
+  <button onclick="start(4)">4 Low fuel</button>
+  <button onclick="start(5)">5 Sensor loss</button>
+  <button onclick="start(6)">6 Low battery</button>
+  <button onclick="start(7)">7 Rapid fuel use</button>
+  <button onclick="start(8)">8 Multiple faults</button>
+</div>
+
+<div class="grid">
+  <div class="card" id="c_temp"><h3>Engine temperature</h3><div><span class="big" id="v_temp">--</span><span class="unit">&deg;C</span></div><span class="pill" id="s_temp">--</span></div>
+  <div class="card" id="c_cool"><h3>Coolant temperature</h3><div><span class="big" id="v_cool">--</span><span class="unit">&deg;C</span></div></div>
+  <div class="card"><h3>Engine RPM</h3><div><span class="big" id="v_rpm">--</span></div></div>
+  <div class="card"><h3>Vehicle speed</h3><div><span class="big" id="v_speed">--</span><span class="unit">km/h</span></div></div>
+  <div class="card" id="c_batt"><h3>Battery voltage</h3><div><span class="big" id="v_batt">--</span><span class="unit">V</span></div><span class="pill" id="s_batt">--</span></div>
+  <div class="card" id="c_fuel"><h3>Fuel level</h3><div><span class="big" id="v_fuel">--</span><span class="unit">L</span></div><div class="muted" id="v_fuelpct"></div><span class="pill" id="s_fuel">--</span></div>
+  <div class="card"><h3>Estimated range</h3><div><span class="big" id="v_range">--</span><span class="unit">km</span></div><div class="muted" id="v_cons"></div></div>
+  <div class="card"><h3>Fan / sensor link</h3><div class="big" style="font-size:20px" id="v_fan">--</div><div class="muted" id="v_sens"></div></div>
+</div>
+
+<div class="row">
+  <div class="panel"><h2>Current alerts and explanations</h2><div id="alerts"><span class="muted">No alerts.</span></div></div>
+  <div class="panel"><h2>Vehicle history (past warnings)</h2><table><thead><tr><th>Time</th><th>Scenario</th><th>Tick</th><th>Temp</th><th>Battery</th><th>Fuel</th></tr></thead><tbody id="hist"></tbody></table></div>
+</div>
+
+<script>
+function setStatus(cardId, pillId, status){
+  const card = document.getElementById(cardId);
+  const pill = document.getElementById(pillId);
+   card.className = "card";
+  card.style.borderTopColor = status === "NORMAL" ? "var(--ok)" : status === "WARNING" ? "var(--warn)" : status === "CRITICAL" ? "var(--crit)" : "var(--na)";
+  pill.className = "pill " + status;
+  pill.textContent = status;
+}
+async function start(n){ await fetch("/api/start?scenario=" + n); }
+
+function buildAlerts(d){
+  const a = [];
+  if (d.sensor_fault) a.push(["crit","Sensor communication problem",
+    "The monitor stopped receiving valid data, so the readings on screen are not trusted. This may point to a wiring, connector or sensor-module issue. Check the connections before relying on any values."]);
+  if (d.cooling_fault) a.push(["crit","Possible cooling-system concern",
+    "Your engine temperature is high while the cooling fan is not reporting normal operation. This may indicate a fan or fan-control issue, low coolant or blocked airflow. Stop safely if the temperature becomes critical and arrange an inspection. This is an estimate from simulated readings, not a confirmed fault."]);
+  if (d.eta_s >= 0 && !d.cooling_fault) a.push(["warn","Early warning: temperature rising",
+    "The engine temperature is climbing. At the current rate it may reach the warning limit in about " + Math.round(d.eta_s) + " seconds (simple linear estimate)."]);
+  if (d.batt_status === "WARNING" || d.batt_status === "CRITICAL") a.push([d.batt_status==="CRITICAL"?"crit":"warn","Low battery voltage",
+    "Battery voltage is " + d.batt.toFixed(2) + " V. This may indicate a charging-system or battery issue. Have the battery and charging system checked."]);
+  if (d.fuel_status === "WARNING" || d.fuel_status === "CRITICAL") a.push([d.fuel_status==="CRITICAL"?"crit":"warn","Low fuel",
+    "About " + d.fuel_l.toFixed(1) + " L left (" + Math.round(d.fuel_pct) + "%). Estimated range is a rough figure; plan a refuel stop soon."]);
+  return a;
+}
+
+async function refresh(){
+  try {
+    const s = await (await fetch("/api/state")).json();
+    const conn = document.getElementById("conn");
+    if (s.error) { conn.textContent = s.error; }
+    else if (s.running) { conn.textContent = "Running scenario " + s.scenario + " on QNX..."; }
+    else if (s.latest) { conn.textContent = "Run finished (scenario " + s.scenario + ")"; }
+    else { conn.textContent = "Pick a scenario to start"; }
+    const d = s.latest;
+    if (d) {
+      document.getElementById("v_temp").textContent = d.temp.toFixed(1);
+      document.getElementById("v_cool").textContent = d.coolant.toFixed(1);
+      document.getElementById("v_rpm").textContent = d.rpm;
+      document.getElementById("v_speed").textContent = d.speed;
+      document.getElementById("v_batt").textContent = d.batt.toFixed(2);
+      document.getElementById("v_fuel").textContent = d.fuel_l.toFixed(1);
+      document.getElementById("v_fuelpct").textContent = d.fuel_pct.toFixed(0) + "% of tank (example 40 L tank)";
+      document.getElementById("v_range").textContent = d.range_km >= 0 ? Math.round(d.range_km) : "--";
+      document.getElementById("v_cons").textContent = d.consumption >= 0 ? d.consumption.toFixed(1) + " L/100km (rough estimate)" : "estimating...";
+      document.getElementById("v_fan").textContent = d.fan ? "Fan ON" : "Fan OFF";
+      document.getElementById("v_sens").textContent = d.sensors ? "Sensor link OK" : "Sensor link LOST";
+      setStatus("c_temp","s_temp", d.temp_status);
+      setStatus("c_batt","s_batt", d.batt_status);
+      setStatus("c_fuel","s_fuel", d.fuel_status);
+      const alerts = buildAlerts(d);
+      document.getElementById("alerts").innerHTML = alerts.length
+        ? alerts.map(x => '<div class="alert ' + x[0] + '"><b>' + x[1] + '</b>' + x[2] + '</div>').join("")
+        : '<span class="muted">No alerts. All monitored values are normal.</span>';
+    }
+    const h = await (await fetch("/api/history")).json();
+    document.getElementById("hist").innerHTML = h.map(r =>
+      "<tr><td>" + new Date(r.ts*1000).toLocaleTimeString() + "</td><td>" + r.scenario + "</td><td>" + r.t +
+      "</td><td>" + r.temp_status + "</td><td>" + r.batt_status + "</td><td>" + r.fuel_status + "</td></tr>").join("");
+  } catch (e) {
+    document.getElementById("conn").textContent = "Dashboard server not reachable";
+  }
+}
+setInterval(refresh, 1000);
+refresh();
+</script>
+</body>
+</html>
