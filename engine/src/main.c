@@ -1,0 +1,92 @@
+#include <stdio.h>
+#include <unistd.h>
+#include <stdlib.h>
+
+typedef struct {
+    int    time_s;          /* seconds since start */
+    double engine_temp_c;   /* engine temperature, Celsius */
+    double coolant_temp_c;  /* coolant temperature, Celsius */
+    int    rpm;             /* engine revolutions per minute */
+    double speed_kmh;       /* vehicle speed */
+    double battery_v;       /* battery voltage */
+    double fuel_l;          /* fuel left, litres */
+    int    fan_on;          /* cooling fan: 1 = running, 0 = not running */
+    int    sensors_ok;      /* sensor link: 1 = data arriving, 0 = lost */
+} VehicleReading;
+
+void print_reading(const VehicleReading *r)
+{
+    printf("[SIMULATED] t=%ds temp=%.1fC coolant=%.1fC rpm=%d speed=%.0fkm/h "
+           "batt=%.1fV fuel=%.1fL fan=%s sensors=%s\n",
+           r->time_s, r->engine_temp_c, r->coolant_temp_c, r->rpm,
+           r->speed_kmh, r->battery_v, r->fuel_l,
+           r->fan_on ? "ON" : "OFF",
+           r->sensors_ok ? "OK" : "LOST");
+    fflush(stdout);
+}
+
+/* Scenario 1: a healthy car. Same numbers every run (no randomness). */
+VehicleReading simulate_normal(int t)
+{
+    VehicleReading r;
+    r.time_s         = t;
+    r.engine_temp_c  = 90.0 + (t % 4) * 0.5;
+    r.coolant_temp_c = 88.0 + (t % 4) * 0.4;
+    r.rpm            = 2200 + (t % 3) * 50;
+    r.speed_kmh      = 60.0;
+    r.battery_v      = 13.8;
+    r.fuel_l         = 35.0 - t * 0.01;
+    r.fan_on         = 1;
+    r.sensors_ok     = 1;
+    return r;
+}
+
+typedef enum { STATUS_NORMAL, STATUS_WARNING, STATUS_CRITICAL, STATUS_UNAVAILABLE } Status;
+
+#define TEMP_WARN_C 105.0   /* configurable example limit */
+#define TEMP_CRIT_C 115.0   /* configurable example limit */
+
+const char *status_name(Status s)
+{
+    switch (s) {
+        case STATUS_NORMAL:   return "NORMAL";
+        case STATUS_WARNING:  return "WARNING";
+        case STATUS_CRITICAL: return "CRITICAL";
+        default:              return "SENSOR UNAVAILABLE";
+    }
+}
+
+Status check_engine_temp(const VehicleReading *r)
+{
+    if (!r->sensors_ok) return STATUS_UNAVAILABLE;
+    if (r->engine_temp_c >= TEMP_CRIT_C) return STATUS_CRITICAL;
+    if (r->engine_temp_c >= TEMP_WARN_C) return STATUS_WARNING;
+    return STATUS_NORMAL;
+}
+/* Scenario 2: engine temperature climbs steadily. */
+VehicleReading simulate_overheat(int t)
+{
+    VehicleReading r = simulate_normal(t);
+    r.engine_temp_c  = 90.0 + t * 1.0;   /* rises 1 C every second */
+    r.coolant_temp_c = 88.0 + t * 0.9;
+    return r;
+}
+int main(int argc, char *argv[])
+{
+    int scenario = 1;
+    int t;
+
+    if (argc > 1) scenario = atoi(argv[1]);
+    printf("[SIMULATED] Running scenario %d\n", scenario);
+
+    for (t = 0; t < 30; t++) {
+        VehicleReading r;
+        if (scenario == 2) r = simulate_overheat(t);
+        else               r = simulate_normal(t);
+
+        print_reading(&r);
+        printf("  engine temp status: %s\n", status_name(check_engine_temp(&r)));
+        sleep(1);
+    }
+    return 0;
+}
