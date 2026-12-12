@@ -183,7 +183,7 @@ VehicleReading simulate_sensor_loss(int t)
 VehicleReading simulate_low_battery(int t)
 {
     VehicleReading r = simulate_normal(t);
-       r.battery_v = 13.8 - t * 0.09;
+    r.battery_v = 13.8 - t * 0.09;
     return r;
 }
 
@@ -201,6 +201,24 @@ int check_sensor_link(const VehicleReading *r)
     return 0;
 }
 
+/* Scenario 7: rapid fuel consumption (high burn rate). */
+VehicleReading simulate_rapid_fuel(int t)
+{
+    VehicleReading r = simulate_normal(t);
+        r.fuel_l = 24.0 - t * 0.8;   /* burns 0.8 L per tick */   /* burns 0.8 L per tick */
+    return r;
+}
+
+/* Scenario 8: several problems at the same time. */
+VehicleReading simulate_multi_fault(int t)
+{
+    VehicleReading r = simulate_normal(t);
+    if (t >= 3) { r.fan_on = 0; r.engine_temp_c = 90.0 + (t - 3) * 1.5; }
+    if (t >= 6) { r.battery_v = 13.8 - (t - 6) * 0.15; }
+    r.fuel_l = 9.0 - t * 0.12;
+    return r;
+}
+
 int main(int argc, char *argv[])
 {
     int scenario = 1;
@@ -215,9 +233,11 @@ int main(int argc, char *argv[])
         VehicleReading r;
         if (scenario == 2)      r = simulate_overheat(t);
         else if (scenario == 3) r = simulate_fan_failure(t);
-                else if (scenario == 4) r = simulate_low_fuel(t);
+        else if (scenario == 4) r = simulate_low_fuel(t);
         else if (scenario == 5) r = simulate_sensor_loss(t);
         else if (scenario == 6) r = simulate_low_battery(t);
+        else if (scenario == 7) r = simulate_rapid_fuel(t);
+        else if (scenario == 8) r = simulate_multi_fault(t);
         else                    r = simulate_normal(t);
 
         temp_history[t] = r.engine_temp_c;
@@ -228,6 +248,7 @@ int main(int argc, char *argv[])
         check_cooling_fault(&r);
         printf("  battery status: %s\n", status_name(check_battery(&r)));
         check_sensor_link(&r);
+
         if (t >= PREDICT_WINDOW_S && r.sensors_ok && r.engine_temp_c < TEMP_WARN_C) {
             double eta = estimate_seconds_to_limit(temp_history[t - PREDICT_WINDOW_S],
                                                    r.engine_temp_c, PREDICT_WINDOW_S,
