@@ -63,6 +63,7 @@ Status check_engine_temp(const VehicleReading *r)
     if (r->engine_temp_c >= TEMP_WARN_C) return STATUS_WARNING;
     return STATUS_NORMAL;
 }
+
 /* Scenario 2: engine temperature climbs steadily. */
 VehicleReading simulate_overheat(int t)
 {
@@ -71,6 +72,7 @@ VehicleReading simulate_overheat(int t)
     r.coolant_temp_c = 88.0 + t * 0.9;
     return r;
 }
+
 /* Scenario 3: cooling fan stops at t=5 and temperature climbs. */
 VehicleReading simulate_fan_failure(int t)
 {
@@ -98,23 +100,48 @@ int check_cooling_fault(const VehicleReading *r)
     return 0;
 }
 
+#define PREDICT_WINDOW_S   5      /* compare with the temperature 5 seconds ago */
+#define PREDICT_HORIZON_S  15.0   /* warn if the limit is closer than this */
+
+/* Estimated seconds until 'limit' is reached. Returns -1 if temp is not rising. */
+double estimate_seconds_to_limit(double temp_old, double temp_now,
+                                 int window_s, double limit)
+{
+    double rate = (temp_now - temp_old) / window_s;   /* degrees per second */
+    if (rate <= 0.0) return -1.0;
+    if (temp_now >= limit) return 0.0;
+    return (limit - temp_now) / rate;
+}
+
 int main(int argc, char *argv[])
 {
     int scenario = 1;
     int t;
+    double temp_history[30];   /* engine temp for each second so far */
 
     if (argc > 1) scenario = atoi(argv[1]);
     printf("[SIMULATED] Running scenario %d\n", scenario);
 
     for (t = 0; t < 30; t++) {
         VehicleReading r;
-             if (scenario == 2)      r = simulate_overheat(t);
+        if (scenario == 2)      r = simulate_overheat(t);
         else if (scenario == 3) r = simulate_fan_failure(t);
         else                    r = simulate_normal(t);
 
+        temp_history[t] = r.engine_temp_c;
+
         print_reading(&r);
         printf("  engine temp status: %s\n", status_name(check_engine_temp(&r)));
-                check_cooling_fault(&r);
+        check_cooling_fault(&r);
+
+        if (t >= PREDICT_WINDOW_S && r.sensors_ok && r.engine_temp_c < TEMP_WARN_C) {
+            double eta = estimate_seconds_to_limit(temp_history[t - PREDICT_WINDOW_S],
+                                                   r.engine_temp_c, PREDICT_WINDOW_S,
+                                                   TEMP_WARN_C);
+            if (eta >= 0.0 && eta <= PREDICT_HORIZON_S)
+                printf("  >> EARLY WARNING: temp is rising, may reach %.0fC in about %.0f s (linear estimate)\n",
+                       TEMP_WARN_C, eta);
+        }
         sleep(1);
     }
     return 0;
