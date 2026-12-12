@@ -3,7 +3,7 @@
 #include <stdlib.h>
 
 typedef struct {
-    int    time_s;          /* seconds since start */
+    int    time_s;          /* simulator tick number */
     double engine_temp_c;   /* engine temperature, Celsius */
     double coolant_temp_c;  /* coolant temperature, Celsius */
     int    rpm;             /* engine revolutions per minute */
@@ -35,7 +35,7 @@ VehicleReading simulate_normal(int t)
     r.rpm            = 2200 + (t % 3) * 50;
     r.speed_kmh      = 60.0;
     r.battery_v      = 13.8;
-    r.fuel_l         = 35.0 - t * 0.01;
+    r.fuel_l         = 35.0 - t * 0.08;
     r.fan_on         = 1;
     r.sensors_ok     = 1;
     return r;
@@ -85,6 +85,14 @@ VehicleReading simulate_fan_failure(int t)
     return r;
 }
 
+/* Scenario 4: low fuel. Starts with 7 L and burns 0.12 L per tick. */
+VehicleReading simulate_low_fuel(int t)
+{
+    VehicleReading r = simulate_normal(t);
+    r.fuel_l = 7.0 - t * 0.12;
+    return r;
+}
+
 /* Looks at fan + temperature TOGETHER. Returns 1 if a fault is reported. */
 int check_cooling_fault(const VehicleReading *r)
 {
@@ -113,11 +121,50 @@ double estimate_seconds_to_limit(double temp_old, double temp_now,
     return (limit - temp_now) / rate;
 }
 
+/* ---------- Smart Fuel Guardian ---------- */
+#define TANK_CAPACITY_L       40.0   /* configurable example tank size */
+#define FUEL_LOW_PCT          15.0   /* configurable: warning below this percent */
+#define FUEL_CRIT_PCT          8.0   /* configurable: critical below this percent */
+#define SIM_MINUTES_PER_TICK   1.0   /* demo time compression: 1 tick = 1 minute of driving */
+#define FUEL_WINDOW_TICKS      5     /* compare with the fuel level 5 ticks ago */
+
+double fuel_percent(const VehicleReading *r)
+{
+    return r->fuel_l / TANK_CAPACITY_L * 100.0;
+}
+
+Status check_fuel(const VehicleReading *r)
+{
+    double pct = fuel_percent(r);
+    if (!r->sensors_ok)       return STATUS_UNAVAILABLE;
+    if (pct <= FUEL_CRIT_PCT) return STATUS_CRITICAL;
+    if (pct <= FUEL_LOW_PCT)  return STATUS_WARNING;
+    return STATUS_NORMAL;
+}
+
+/* Litres per 100 km, from fuel used over the window. Returns -1 if unknown. */
+double estimate_consumption_l_per_100km(double fuel_old, double fuel_now,
+                                        int window_ticks, double speed_kmh)
+{
+    double used = fuel_old - fuel_now;
+    double distance_km = speed_kmh * (window_ticks * SIM_MINUTES_PER_TICK / 60.0);
+    if (used <= 0.0 || distance_km <= 0.0) return -1.0;
+    return used / distance_km * 100.0;
+}
+
+/* Remaining distance in km. Returns -1 if consumption is unknown. */
+double estimate_range_km(double fuel_l, double consumption_l_per_100km)
+{
+    if (consumption_l_per_100km <= 0.0) return -1.0;
+    return fuel_l / consumption_l_per_100km * 100.0;
+}
+
 int main(int argc, char *argv[])
 {
     int scenario = 1;
     int t;
-    double temp_history[30];   /* engine temp for each second so far */
+    double temp_history[30];   /* engine temp for each tick so far */
+    double fuel_history[30];   /* fuel litres for each tick so far */
 
     if (argc > 1) scenario = atoi(argv[1]);
     printf("[SIMULATED] Running scenario %d\n", scenario);
@@ -126,9 +173,11 @@ int main(int argc, char *argv[])
         VehicleReading r;
         if (scenario == 2)      r = simulate_overheat(t);
         else if (scenario == 3) r = simulate_fan_failure(t);
+        else if (scenario == 4) r = simulate_low_fuel(t);
         else                    r = simulate_normal(t);
 
         temp_history[t] = r.engine_temp_c;
+        fuel_history[t] = r.fuel_l;
 
         print_reading(&r);
         printf("  engine temp status: %s\n", status_name(check_engine_temp(&r)));
@@ -142,6 +191,25 @@ int main(int argc, char *argv[])
                 printf("  >> EARLY WARNING: temp is rising, may reach %.0fC in about %.0f s (linear estimate)\n",
                        TEMP_WARN_C, eta);
         }
+
+        /* Smart Fuel Guardian */
+        {
+            Status fs = check_fuel(&r);
+            printf("  fuel: %.1f L (%.0f%%) status: %s\n",
+                   r.fuel_l, fuel_percent(&r), status_name(fs));
+            if (t >= FUEL_WINDOW_TICKS) {
+                double cons = estimate_consumption_l_per_100km(
+                                  fuel_history[t - FUEL_WINDOW_TICKS], r.fuel_l,
+                                  FUEL_WINDOW_TICKS, r.speed_kmh);
+                double range = estimate_range_km(r.fuel_l, cons);
+                if (range >= 0.0)
+                    printf("  fuel estimate: %.1f L/100km, range about %.0f km (rough estimate)\n",
+                           cons, range);
+            }
+            if (fs == STATUS_WARNING || fs == STATUS_CRITICAL)
+                printf("  >> FUEL WARNING: fuel is low, plan a refuel stop soon\n");
+        }
+
         sleep(1);
     }
     return 0;
