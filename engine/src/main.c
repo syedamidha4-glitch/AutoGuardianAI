@@ -71,6 +71,33 @@ VehicleReading simulate_overheat(int t)
     r.coolant_temp_c = 88.0 + t * 0.9;
     return r;
 }
+/* Scenario 3: cooling fan stops at t=5 and temperature climbs. */
+VehicleReading simulate_fan_failure(int t)
+{
+    VehicleReading r = simulate_normal(t);
+    if (t >= 5) {
+        r.fan_on = 0;
+        r.engine_temp_c  = 90.0 + (t - 5) * 1.5;
+        r.coolant_temp_c = 88.0 + (t - 5) * 1.3;
+    }
+    return r;
+}
+
+/* Looks at fan + temperature TOGETHER. Returns 1 if a fault is reported. */
+int check_cooling_fault(const VehicleReading *r)
+{
+    if (r->sensors_ok && !r->fan_on && r->engine_temp_c >= TEMP_WARN_C) {
+        printf("  >> DIAGNOSTIC EVENT: possible cooling-system concern\n");
+        printf("     Symptoms : engine temp %.1fC (limit %.0fC) while fan reports OFF\n",
+               r->engine_temp_c, TEMP_WARN_C);
+        printf("     Possible : fan or fan-control issue, low coolant, blocked airflow\n");
+        printf("     Certainty: LOW-MEDIUM (based on simulated readings only)\n");
+        printf("     Next step: stop safely if temp becomes critical, then have it inspected\n");
+        return 1;
+    }
+    return 0;
+}
+
 int main(int argc, char *argv[])
 {
     int scenario = 1;
@@ -81,11 +108,13 @@ int main(int argc, char *argv[])
 
     for (t = 0; t < 30; t++) {
         VehicleReading r;
-        if (scenario == 2) r = simulate_overheat(t);
-        else               r = simulate_normal(t);
+             if (scenario == 2)      r = simulate_overheat(t);
+        else if (scenario == 3) r = simulate_fan_failure(t);
+        else                    r = simulate_normal(t);
 
         print_reading(&r);
         printf("  engine temp status: %s\n", status_name(check_engine_temp(&r)));
+                check_cooling_fault(&r);
         sleep(1);
     }
     return 0;
