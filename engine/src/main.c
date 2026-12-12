@@ -159,6 +159,48 @@ double estimate_range_km(double fuel_l, double consumption_l_per_100km)
     return fuel_l / consumption_l_per_100km * 100.0;
 }
 
+/* ---------- Battery + sensor-link checks ---------- */
+#define BATT_WARN_V  12.2   /* configurable example limit */
+#define BATT_CRIT_V  11.6   /* configurable example limit */
+
+Status check_battery(const VehicleReading *r)
+{
+    if (!r->sensors_ok) return STATUS_UNAVAILABLE;
+    if (r->battery_v <= BATT_CRIT_V) return STATUS_CRITICAL;
+    if (r->battery_v <= BATT_WARN_V) return STATUS_WARNING;
+    return STATUS_NORMAL;
+}
+
+/* Scenario 5: sensor link drops at t=10 and stays lost. */
+VehicleReading simulate_sensor_loss(int t)
+{
+    VehicleReading r = simulate_normal(t);
+    if (t >= 10) r.sensors_ok = 0;
+    return r;
+}
+
+/* Scenario 6: battery voltage slowly falls. */
+VehicleReading simulate_low_battery(int t)
+{
+    VehicleReading r = simulate_normal(t);
+       r.battery_v = 13.8 - t * 0.09;
+    return r;
+}
+
+/* Reports a diagnostic event when the sensor link is lost. Returns 1 if reported. */
+int check_sensor_link(const VehicleReading *r)
+{
+    if (!r->sensors_ok) {
+        printf("  >> DIAGNOSTIC EVENT: sensor communication problem\n");
+        printf("     Symptoms : no valid data received this cycle\n");
+        printf("     Possible : wiring or connector issue, sensor module fault, bus error\n");
+        printf("     Certainty: MEDIUM (readings above are NOT trusted)\n");
+        printf("     Next step: check connections; do not rely on displayed values\n");
+        return 1;
+    }
+    return 0;
+}
+
 int main(int argc, char *argv[])
 {
     int scenario = 1;
@@ -173,7 +215,9 @@ int main(int argc, char *argv[])
         VehicleReading r;
         if (scenario == 2)      r = simulate_overheat(t);
         else if (scenario == 3) r = simulate_fan_failure(t);
-        else if (scenario == 4) r = simulate_low_fuel(t);
+                else if (scenario == 4) r = simulate_low_fuel(t);
+        else if (scenario == 5) r = simulate_sensor_loss(t);
+        else if (scenario == 6) r = simulate_low_battery(t);
         else                    r = simulate_normal(t);
 
         temp_history[t] = r.engine_temp_c;
@@ -182,7 +226,8 @@ int main(int argc, char *argv[])
         print_reading(&r);
         printf("  engine temp status: %s\n", status_name(check_engine_temp(&r)));
         check_cooling_fault(&r);
-
+        printf("  battery status: %s\n", status_name(check_battery(&r)));
+        check_sensor_link(&r);
         if (t >= PREDICT_WINDOW_S && r.sensors_ok && r.engine_temp_c < TEMP_WARN_C) {
             double eta = estimate_seconds_to_limit(temp_history[t - PREDICT_WINDOW_S],
                                                    r.engine_temp_c, PREDICT_WINDOW_S,
