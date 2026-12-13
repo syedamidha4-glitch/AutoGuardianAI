@@ -2,6 +2,9 @@
 #include <unistd.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/neutrino.h>
+#include <sys/siginfo.h>
+#include <time.h>
 
 typedef struct {
     int    time_s;          /* simulator tick number */
@@ -244,17 +247,60 @@ void print_json(int scenario, const VehicleReading *r,
     fflush(stdout);
 }
 
+/* ---------- QNX pulse timer: one tick per second ---------- */
+typedef struct {
+    int     chid;    /* QNX channel that receives the pulses */
+    timer_t timer;   /* QNX/POSIX timer that sends a pulse every period */
+} TickTimer;
+
+/* Returns 0 on success, -1 on failure. */
+int tick_timer_start(TickTimer *tt, int period_s)
+{
+    struct sigevent   ev;
+    struct itimerspec its;
+    int coid;
+
+    tt->chid = ChannelCreate(0);
+    if (tt->chid == -1) return -1;
+
+    coid = ConnectAttach(0, 0, tt->chid, _NTO_SIDE_CHANNEL, 0);
+    if (coid == -1) return -1;
+
+    SIGEV_PULSE_INIT(&ev, coid, SIGEV_PULSE_PRIO_INHERIT, _PULSE_CODE_MINAVAIL, 0);
+    if (timer_create(CLOCK_MONOTONIC, &ev, &tt->timer) == -1) return -1;
+
+    its.it_value.tv_sec     = period_s;
+    its.it_value.tv_nsec    = 0;
+    its.it_interval.tv_sec  = period_s;
+    its.it_interval.tv_nsec = 0;
+    return timer_settime(tt->timer, 0, &its, NULL);
+}
+
+/* Blocks until the next timer pulse arrives. */
+void tick_timer_wait(TickTimer *tt)
+{
+    struct _pulse pulse;
+    MsgReceive(tt->chid, &pulse, sizeof(pulse), NULL);
+}
+
 int main(int argc, char *argv[])
 {
     int scenario = 1;
     int json = 0;
     int t;
+    TickTimer tick;
+    int use_timer;
     double temp_history[30];   /* engine temp for each tick so far */
     double fuel_history[30];   /* fuel litres for each tick so far */
 
     if (argc > 1) scenario = atoi(argv[1]);
     if (argc > 2 && strcmp(argv[2], "json") == 0) json = 1;
-    if (!json) printf("[SIMULATED] Running scenario %d\n", scenario);
+
+    use_timer = (tick_timer_start(&tick, 1) == 0);
+    if (!json) {
+        printf("[SIMULATED] Running scenario %d\n", scenario);
+        printf("Tick source: %s\n", use_timer ? "QNX pulse timer (1 s)" : "sleep() fallback");
+    }
 
     for (t = 0; t < 30; t++) {
         VehicleReading r;
@@ -307,7 +353,9 @@ int main(int argc, char *argv[])
             if (fs == STATUS_WARNING || fs == STATUS_CRITICAL)
                 printf("  >> FUEL WARNING: fuel is low, plan a refuel stop soon\n");
         }
-        sleep(1);
+
+        if (use_timer) tick_timer_wait(&tick);
+        else           sleep(1);
     }
     return 0;
-} 
+}
