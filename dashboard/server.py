@@ -51,6 +51,7 @@ def run_scenario(scenario):
         transport.start_client()
         transport.auth_interactive(SETTINGS["user"], answer)
         channel = transport.open_session()
+        channel.settimeout(60)
         channel.exec_command("/tmp/monitor %d json" % scenario)
         for line in channel.makefile("r"):
             line = line.strip()

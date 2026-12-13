@@ -13,10 +13,13 @@
   header h1 { margin:0; font-size:20px; }
   header small { color:var(--muted); }
   .banner { background:#5b3b00; color:#ffd48a; text-align:center; padding:8px; font-weight:600; letter-spacing:.5px; }
-  .controls { padding:14px 22px; display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+  .controls { padding:14px 22px 6px; display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
   .controls button { background:#24344a; color:var(--text); border:1px solid #33496a; padding:8px 12px;
                      border-radius:6px; cursor:pointer; font-size:13px; }
-  .controls button:hover { background:#2f4766; }
+  .controls button:hover:not(:disabled) { background:#2f4766; }
+  .controls button.active { background:#2c5a8c; border-color:#6aa8e8; font-weight:700; }
+  .controls button:disabled { opacity:.45; cursor:not-allowed; }
+  #notice { padding:0 22px 10px; min-height:24px; color:#ffd48a; font-size:13px; }
   .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:14px; padding:0 22px 14px; }
   .card { background:var(--card); border-radius:10px; padding:14px; border-top:4px solid var(--na); }
   .card h3 { margin:0 0 6px; font-size:13px; color:var(--muted); font-weight:600; text-transform:uppercase; }
@@ -25,9 +28,6 @@
   .pill { display:inline-block; margin-top:6px; padding:2px 10px; border-radius:12px; font-size:12px; font-weight:700; color:#06121c; background:var(--na); }
   .NORMAL { background:var(--ok); } .WARNING { background:var(--warn); }
   .CRITICAL { background:var(--crit); color:#fff; }
-    .card.NORMAL { border-top-color:var(--ok); }
-  .card.WARNING { border-top-color:var(--warn); }
-  .card.CRITICAL { border-top-color:var(--crit); }
   .row { display:grid; grid-template-columns:1fr 1fr; gap:14px; padding:0 22px 22px; }
   @media (max-width:900px){ .row{grid-template-columns:1fr;} }
   .panel { background:var(--card); border-radius:10px; padding:14px; }
@@ -50,15 +50,16 @@
 
 <div class="controls">
   <span class="muted">Choose a scenario:</span>
-  <button onclick="start(1)">1 Normal</button>
-  <button onclick="start(2)">2 Rising temperature</button>
-  <button onclick="start(3)">3 Fan failure</button>
-  <button onclick="start(4)">4 Low fuel</button>
-  <button onclick="start(5)">5 Sensor loss</button>
-  <button onclick="start(6)">6 Low battery</button>
-  <button onclick="start(7)">7 Rapid fuel use</button>
-  <button onclick="start(8)">8 Multiple faults</button>
+  <button class="sc" data-n="1" onclick="start(1)">1 Normal</button>
+  <button class="sc" data-n="2" onclick="start(2)">2 Rising temperature</button>
+  <button class="sc" data-n="3" onclick="start(3)">3 Fan failure</button>
+  <button class="sc" data-n="4" onclick="start(4)">4 Low fuel</button>
+  <button class="sc" data-n="5" onclick="start(5)">5 Sensor loss</button>
+  <button class="sc" data-n="6" onclick="start(6)">6 Low battery</button>
+  <button class="sc" data-n="7" onclick="start(7)">7 Rapid fuel use</button>
+  <button class="sc" data-n="8" onclick="start(8)">8 Multiple faults</button>
 </div>
+<div id="notice"></div>
 
 <div class="grid">
   <div class="card" id="c_temp"><h3>Engine temperature</h3><div><span class="big" id="v_temp">--</span><span class="unit">&deg;C</span></div><span class="pill" id="s_temp">--</span></div>
@@ -77,15 +78,35 @@
 </div>
 
 <script>
+const NAMES = {1:"Normal", 2:"Rising temperature", 3:"Fan failure", 4:"Low fuel",
+               5:"Sensor loss", 6:"Low battery", 7:"Rapid fuel use", 8:"Multiple faults"};
+let noticeTimer = null;
+
+function showNotice(msg){
+  const n = document.getElementById("notice");
+  n.textContent = msg;
+  clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(function(){ n.textContent = ""; }, 4000);
+}
+
 function setStatus(cardId, pillId, status){
   const card = document.getElementById(cardId);
   const pill = document.getElementById(pillId);
-   card.className = "card";
+  card.className = "card";
   card.style.borderTopColor = status === "NORMAL" ? "var(--ok)" : status === "WARNING" ? "var(--warn)" : status === "CRITICAL" ? "var(--crit)" : "var(--na)";
   pill.className = "pill " + status;
   pill.textContent = status;
 }
-async function start(n){ await fetch("/api/start?scenario=" + n); }
+
+async function start(n){
+  try {
+    const r = await (await fetch("/api/start?scenario=" + n)).json();
+    if (!r.ok) showNotice("A run is already in progress. Please wait until it finishes.");
+  } catch (e) {
+    showNotice("Dashboard server not reachable");
+  }
+  refresh();
+}
 
 function buildAlerts(d){
   const a = [];
@@ -106,10 +127,21 @@ async function refresh(){
   try {
     const s = await (await fetch("/api/state")).json();
     const conn = document.getElementById("conn");
+    const name = NAMES[s.scenario] || "";
     if (s.error) { conn.textContent = s.error; }
-    else if (s.running) { conn.textContent = "Running scenario " + s.scenario + " on QNX..."; }
-    else if (s.latest) { conn.textContent = "Run finished (scenario " + s.scenario + ")"; }
+    else if (s.running) {
+      conn.textContent = "Running scenario " + s.scenario + " (" + name + ") on QNX" +
+        (s.latest ? " - tick " + (s.latest.t + 1) + " of 30" : " - starting...");
+    }
+    else if (s.latest) { conn.textContent = "Run finished: scenario " + s.scenario + " (" + name + ")"; }
     else { conn.textContent = "Pick a scenario to start"; }
+
+    document.querySelectorAll(".sc").forEach(function(b){
+      const n = Number(b.dataset.n);
+      b.disabled = !!s.running;
+      b.classList.toggle("active", s.scenario === n && (s.running || !!s.latest));
+    });
+
     const d = s.latest;
     if (d) {
       document.getElementById("v_temp").textContent = d.temp.toFixed(1);
@@ -128,13 +160,14 @@ async function refresh(){
       setStatus("c_fuel","s_fuel", d.fuel_status);
       const alerts = buildAlerts(d);
       document.getElementById("alerts").innerHTML = alerts.length
-        ? alerts.map(x => '<div class="alert ' + x[0] + '"><b>' + x[1] + '</b>' + x[2] + '</div>').join("")
+        ? alerts.map(function(x){ return '<div class="alert ' + x[0] + '"><b>' + x[1] + '</b>' + x[2] + '</div>'; }).join("")
         : '<span class="muted">No alerts. All monitored values are normal.</span>';
     }
     const h = await (await fetch("/api/history")).json();
-    document.getElementById("hist").innerHTML = h.map(r =>
-      "<tr><td>" + new Date(r.ts*1000).toLocaleTimeString() + "</td><td>" + r.scenario + "</td><td>" + r.t +
-      "</td><td>" + r.temp_status + "</td><td>" + r.batt_status + "</td><td>" + r.fuel_status + "</td></tr>").join("");
+    document.getElementById("hist").innerHTML = h.map(function(r){
+      return "<tr><td>" + new Date(r.ts*1000).toLocaleTimeString() + "</td><td>" + r.scenario + "</td><td>" + r.t +
+        "</td><td>" + r.temp_status + "</td><td>" + r.batt_status + "</td><td>" + r.fuel_status + "</td></tr>";
+    }).join("");
   } catch (e) {
     document.getElementById("conn").textContent = "Dashboard server not reachable";
   }
