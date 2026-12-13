@@ -4,6 +4,8 @@
 
 Submission for the QNX Global Hackathon 2026, category **Automotive & Mobility**.
 
+**Author:** Syeda Midha
+
 > **All vehicle data in this project is SIMULATED.** Nothing here is read from a real car. The engine labels every reading `[SIMULATED]`, and the dashboard always shows a "SIMULATED DATA" banner.
 
 ## What it does
@@ -138,3 +140,5 @@ LICENSE                  MIT License
 ## License
 
 MIT License. See [LICENSE](LICENSE).
+
+Copyright (c) 2026 Syeda Midha
