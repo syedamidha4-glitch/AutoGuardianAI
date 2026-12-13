@@ -27,10 +27,10 @@ AutoGuardian AI helps an ordinary car owner understand their vehicle's health. A
 | QNX version | **QNX SDP 8.0** (non-commercial license) |
 | Target | **QEMU x86_64 virtual machine running QNX 8.0** (`qemu-qnx800-x86_64`), created with the QNX Toolkit extension for VS Code |
 | Toolchain | **`qcc -Vgcc_ntox86_64`** (QNX cross-compiler), run from Windows 11 |
-| QNX component | `engine/src/main.c`, built into a native QNX executable and run **inside the QNX 8.0 VM** |
+| QNX component | `engine/src/main.c`, built into a native QNX executable and run **inside the QNX 8.0 VM**. Uses the QNX pulse timer (`sys/neutrino.h`: `ChannelCreate`, `ConnectAttach`, `MsgReceive`). |
 | Host-side component | `dashboard/`, a Python web dashboard that starts the engine on the QNX VM over SSH and displays its output |
 
-**Honest note on QNX APIs:** the engine currently uses POSIX interfaces that QNX provides (`stdio`, `unistd`), built with the QNX toolchain and run on QNX 8.0. It does not yet use QNX-specific APIs such as timers, message passing or resource managers. Using those is a planned next step.
+**QNX-specific APIs used:** the engine's 1-second tick comes from a **QNX pulse timer**. It creates a QNX channel (`ChannelCreate`), attaches a connection to it (`ConnectAttach`), arms a POSIX timer that delivers a pulse (`SIGEV_PULSE_INIT`, `timer_create`, `timer_settime`), and blocks in `MsgReceive` until each pulse arrives. If the timer cannot be set up, the program falls back to `sleep(1)` and says so in its output (`Tick source: ...`). Reading the sensors, the checks and the diagnostics are plain portable C. See `tick_timer_start()` and `tick_timer_wait()` in `engine/src/main.c`..
 
 ## Architecture
 
@@ -62,7 +62,8 @@ AutoGuardian AI helps an ordinary car owner understand their vehicle's health. A
 | Vehicle history (SQLite) | Implemented, tested |
 | Real vehicle data (OBD-II adapter) | **Planned, not implemented** |
 | Petrol-station recommendations / "can I reach the next station" | **Planned, not implemented** |
-| QNX-specific APIs (timers, message passing) | **Planned, not implemented** |
+| QNX pulse timer (channel, connection, timer, MsgReceive) for the 1 s tick | Implemented, tested on QNX 8.0 |
+| Further QNX features (resource manager, multi-process message passing) | **Planned, not implemented** |
 
 ## Simulation scenarios
 
